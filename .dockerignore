@@ -1,0 +1,10 @@
+**
+!requirements.txt
+!app/
+!app/**
+!src/
+!src/**
+!models/
+!models/final_model.pkl
+**/__pycache__/
+**/*.py[cod]
