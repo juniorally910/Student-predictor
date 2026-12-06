@@ -3,8 +3,7 @@
 /* ------------------------------------------------------------------
  * 1. CONFIGURATION – dropdown options (label shown -> code submitted)
  *    Based on the UCI "Predict Students' Dropout and Academic Success"
- *    documentation. VERIFY against `allowed_category_codes` in
- *    models/final_model.pkl and remove any code the model does not accept.
+ *    documentation. The API determines which codes each field accepts.
  * ------------------------------------------------------------------ */
 const yesNo = [{ value: 1, label: "Yes" }, { value: 0, label: "No" }];
 
@@ -171,13 +170,26 @@ const alertBanner = document.getElementById("alert-banner");
 const loadingEl = document.getElementById("loading");
 const resultsEl = document.getElementById("results");
 const predictButton = document.getElementById("predict-button");
+const resetButton = document.getElementById("reset-button");
 
-function normalizeOptions(key) {
-  const raw = CATEGORY_OPTIONS[key];
-  return raw.map((o) => (Array.isArray(o) ? { value: o[0], label: o[1] } : o));
+function modelOptions(field, config) {
+  const codes = config.category_codes?.[field.name] ?? config.fields?.[field.name]?.enum;
+  if (!Array.isArray(codes) || !codes.length || !codes.every(Number.isInteger)) {
+    throw new Error(`No valid options are available for ${field.label}.`);
+  }
+
+  const labels = CATEGORY_OPTIONS[field.options].map((option) => (
+    Array.isArray(option) ? { value: option[0], label: option[1] } : option
+  ));
+  const allowed = new Set(codes);
+  const options = labels.filter(({ value }) => allowed.delete(value));
+  for (const value of allowed) {
+    options.push({ value, label: `Code ${value}` });
+  }
+  return options;
 }
 
-function buildField(field) {
+function buildField(field, options) {
   const wrapper = document.createElement("div");
   wrapper.className = "field";
   wrapper.dataset.field = field.name;
@@ -190,7 +202,7 @@ function buildField(field) {
   if (field.type === "select") {
     control = document.createElement("select");
     control.add(new Option("Select…", ""));
-    normalizeOptions(field.options).forEach((o) => control.add(new Option(o.label, String(o.value))));
+    options.forEach((o) => control.add(new Option(o.label, String(o.value))));
   } else {
     control = document.createElement("input");
     control.type = "number";
@@ -230,8 +242,10 @@ function buildField(field) {
   return wrapper;
 }
 
-function renderForm() {
+function renderForm(config) {
   const container = document.getElementById("form-sections");
+  const options = new Map(ALL_FIELDS.filter((field) => field.type === "select")
+    .map((field) => [field.name, modelOptions(field, config)]));
   FORM_SECTIONS.forEach((section) => {
     const card = document.createElement("section");
     card.className = "card";
@@ -239,7 +253,7 @@ function renderForm() {
     heading.textContent = section.title;
     const grid = document.createElement("div");
     grid.className = "field-grid";
-    section.fields.forEach((field) => grid.appendChild(buildField(field)));
+    section.fields.forEach((field) => grid.appendChild(buildField(field, options.get(field.name))));
     card.append(heading, grid);
     container.appendChild(card);
   });
@@ -472,9 +486,23 @@ function resetForm() {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-renderForm();
-form.addEventListener("submit", handleSubmit);
-document.getElementById("reset-button").addEventListener("click", resetForm);
+async function initializeForm() {
+  try {
+    const response = await fetch("/app/config", { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(response.status === 503 ? "The prediction model is unavailable." : `Request failed (${response.status}).`);
+    }
+    renderForm(await response.json());
+    predictButton.disabled = false;
+    resetButton.disabled = false;
+    form.addEventListener("submit", handleSubmit);
+    resetButton.addEventListener("click", resetForm);
+  } catch (error) {
+    showBanner("Could not load the prediction form.", [error.message]);
+  }
+}
+
+initializeForm();
 document.getElementById("results-reset-button").addEventListener("click", resetForm);
 // "Another prediction" keeps the values so the user can tweak a few inputs.
 document.getElementById("another-button").addEventListener("click", () => {
